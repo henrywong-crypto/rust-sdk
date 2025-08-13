@@ -12,6 +12,51 @@ pub struct Config {
     pub model_name: Option<String>,
     pub proxy: Option<bool>,
     pub support_tool: Option<bool>,
+    // Streaming-specific configuration
+    pub streaming: Option<StreamingConfig>,
+    pub display: Option<DisplayConfig>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct StreamingConfig {
+    pub buffer_size: Option<usize>,
+    pub display_update_interval_ms: Option<u64>,
+    pub connection_timeout_ms: Option<u64>,
+    pub retry_attempts: Option<u32>,
+    pub retry_backoff_ms: Option<u64>,
+    pub tool_execution_timeout_ms: Option<u64>,
+}
+
+impl Default for StreamingConfig {
+    fn default() -> Self {
+        Self {
+            buffer_size: Some(1024),
+            display_update_interval_ms: Some(50),
+            connection_timeout_ms: Some(30000),
+            retry_attempts: Some(3),
+            retry_backoff_ms: Some(1000),
+            tool_execution_timeout_ms: Some(30000),
+        }
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct DisplayConfig {
+    pub show_typing_indicator: Option<bool>,
+    pub tool_execution_symbol: Option<String>,
+    pub streaming_symbol: Option<String>,
+    pub error_symbol: Option<String>,
+}
+
+impl Default for DisplayConfig {
+    fn default() -> Self {
+        Self {
+            show_typing_indicator: Some(true),
+            tool_execution_symbol: Some("🔧".to_string()),
+            streaming_symbol: Some("💭".to_string()),
+            error_symbol: Some("❌".to_string()),
+        }
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize)]

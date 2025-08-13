@@ -1,12 +1,21 @@
+use std::{pin::Pin, time::Duration};
+
 use anyhow::Result;
 use async_trait::async_trait;
+use futures::Stream;
 use reqwest::Client as HttpClient;
 
-use crate::model::{CompletionRequest, CompletionResponse};
+use crate::{
+    model::{StreamChunk, StreamingCompletionRequest},
+    streaming::SSEParser,
+};
 
 #[async_trait]
-pub trait ChatClient: Send + Sync {
-    async fn complete(&self, request: CompletionRequest) -> Result<CompletionResponse>;
+pub trait StreamingChatClient: Send + Sync {
+    async fn stream_completion(
+        &self,
+        request: StreamingCompletionRequest,
+    ) -> Result<Pin<Box<dyn Stream<Item = Result<StreamChunk>> + Send>>>;
 }
 
 pub struct OpenAIClient {
@@ -42,27 +51,67 @@ impl OpenAIClient {
 }
 
 #[async_trait]
-impl ChatClient for OpenAIClient {
-    async fn complete(&self, request: CompletionRequest) -> Result<CompletionResponse> {
+impl StreamingChatClient for OpenAIClient {
+    async fn stream_completion(
+        &self,
+        request: StreamingCompletionRequest,
+    ) -> Result<Pin<Box<dyn Stream<Item = Result<StreamChunk>> + Send>>> {
         let response = self
             .client
             .post(&self.base_url)
             .header("Authorization", format!("Bearer {}", self.api_key))
             .header("Content-Type", "application/json")
+            .timeout(Duration::from_secs(60))
             .json(&request)
             .send()
             .await?;
 
         if !response.status().is_success() {
             let error_text = response.text().await?;
-            println!("API error: {}", error_text);
             return Err(anyhow::anyhow!("API Error: {}", error_text));
         }
-        let text_data = response.text().await?;
-        println!("Received response: {}", text_data);
-        let completion: CompletionResponse = serde_json::from_str(&text_data)
-            .map_err(anyhow::Error::from)
-            .unwrap();
-        Ok(completion)
+
+        // The endpoint IS returning SSE format, so parse it properly
+        let stream = self.parse_sse_stream(response).await?;
+        Ok(stream)
+    }
+}
+
+impl OpenAIClient {
+    async fn parse_sse_stream(
+        &self,
+        response: reqwest::Response,
+    ) -> Result<Pin<Box<dyn Stream<Item = Result<StreamChunk>> + Send>>> {
+        use std::sync::{Arc, Mutex};
+
+        use futures::StreamExt;
+
+        let byte_stream = response.bytes_stream();
+        let parser = Arc::new(Mutex::new(SSEParser::new()));
+
+        let stream = byte_stream.filter_map(move |chunk_result| {
+            let parser = parser.clone();
+            async move {
+                match chunk_result {
+                    Ok(bytes) => {
+                        let mut parser = parser.lock().unwrap();
+                        match parser.parse_chunk(&bytes) {
+                            Ok(chunks) => {
+                                if chunks.is_empty() {
+                                    None // No complete chunks yet
+                                } else {
+                                    // Return the first chunk
+                                    Some(Ok(chunks.into_iter().next().unwrap()))
+                                }
+                            }
+                            Err(e) => Some(Err(e)),
+                        }
+                    }
+                    Err(e) => Some(Err(anyhow::anyhow!("Stream error: {}", e))),
+                }
+            }
+        });
+
+        Ok(Box::pin(stream))
     }
 }

@@ -3,9 +3,10 @@ use std::{process::exit, sync::Arc};
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 use simple_chat_client::{
-    chat::ChatSession,
+    chat::StreamingSession,
     client::OpenAIClient,
     config::Config,
+    display::DisplayConfig as DisplayEngineConfig,
     tool::{Tool, ToolSet, get_mcp_tools},
 };
 
@@ -87,51 +88,32 @@ async fn main() -> Result<()> {
                 tool_set.set_clients(mcp_clients);
             }
 
-            // create chat session
-            let mut session = ChatSession::new(
+            // Simple display config with no indicators
+            let display_engine_config = DisplayEngineConfig {
+                show_typing_indicator: false,
+                tool_execution_symbol: String::new(),
+                streaming_symbol: String::new(),
+                error_symbol: String::new(),
+                update_interval_ms: 50,
+            };
+
+            // create streaming session
+            let mut session = StreamingSession::new(
                 openai_client,
                 tool_set,
                 config
                     .model_name
                     .unwrap_or_else(|| "gpt-4o-mini".to_string()),
+                display_engine_config,
             );
 
-            let support_tool = config.support_tool.unwrap_or(true);
-            let mut system_prompt;
-            // if not support tool call, add tool call format guidance
-            if !support_tool {
-                // build system prompt
-                system_prompt =
-            "you are a assistant, you can help user to complete various tasks. you have the following tools to use:\n".to_string();
-
-                // add tool info to system prompt
-                for tool in session.get_tools() {
-                    system_prompt.push_str(&format!(
-                        "\ntool name: {}\ndescription: {}\nparameters: {}\n",
-                        tool.name(),
-                        tool.description(),
-                        serde_json::to_string_pretty(&tool.parameters())
-                            .expect("failed to serialize tool parameters")
-                    ));
-                }
-
-                // add tool call format guidance
-                system_prompt.push_str(
-                    "\nif you need to call tool, please use the following format:\n\
-            Tool: <tool name>\n\
-            Inputs: <inputs>\n",
-                );
-                println!("system prompt: {}", system_prompt);
-            } else {
-                system_prompt =
-                    "you are a assistant, you can help user to complete various tasks.".to_string();
-            }
-
             // add system prompt
+            let system_prompt =
+                "You are a helpful assistant that can use tools to complete various tasks.";
             session.add_system_prompt(system_prompt);
 
-            // start chat
-            session.chat(support_tool).await?;
+            // start streaming chat
+            session.start_streaming_chat().await?;
         }
     }
 
